@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kaartje Scanner</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; text-align: center; background: #f0f0f0; }
+        #preview { max-width: 100%; margin: 20px 0; border-radius: 8px; display: none; }
+        button { background: #007bff; color: white; border: none; padding: 15px 30px; font-size: 18px; border-radius: 50px; cursor: pointer; margin: 10px; }
+        #status { margin-top: 20px; font-weight: bold; }
+        input[type="file"] { display: none; }
+    </style>
+</head>
+<body>
+
+    <h2>Nieuw Contact Scannen</h2>
+    
+    <button onclick="document.getElementById('cameraInput').click()">📷 Maak Foto</button>
+    <input type="file" id="cameraInput" accept="image/*" capture="environment" onchange="processImage()">
+    
+    <img id="preview" />
+    <div id="status"></div>
+
+    <script type>
+        const API_KEY = "AIzaSyBpE4eLofOmq24R7iwEHBhGBlS-y_6kps0"; // <--- ZET HIER JE KEY
+
+        async function processImage() {
+            const fileInput = document.getElementById('cameraInput');
+            const file = fileInput.files[0];
+            if (!file) return;
+
+            // Toon preview
+            const img = document.getElementById('preview');
+            img.src = URL.createObjectURL(file);
+            img.style.display = 'block';
+            document.getElementById('status').innerText = "Analyseren met Gemini...";
+
+            // Converteer naar Base64
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = async function () {
+                const base64String = reader.result.split(',')[1];
+                await askGemini(base64String);
+            };
+        }
+
+        async function askGemini(base64Image) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${API_KEY}`;
+            
+            const prompt = `
+            Extract contact details from this business card image. 
+            Return ONLY a valid JSON object with these keys: "firstName", "lastName", "organization", "phone", "email", "jobTitle". 
+            If a field is missing, make it an empty string. Do not include markdown code blocks.`;
+
+            const data = {
+                contents: [{
+                    parts: [
+                        { text: prompt },
+                        { inline_data: { mime_type: "image/jpeg", data: base64Image } }
+                    ]
+                }]
+            };
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                
+                const result = await response.json();
+                const text = result.candidates[0].content.parts[0].text;
+                
+                // Parse JSON (soms doet Gemini er toch markdown omheen, dus we cleanen het)
+                const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
+                const contact = JSON.parse(cleanJson);
+                
+                createVCard(contact);
+                
+            } catch (error) {
+                console.error(error);
+                document.getElementById('status').innerText = "Fout bij scannen. Probeer opnieuw.";
+            }
+        }
+
+        function createVCard(c) {
+            // Maak vCard formaat (VCF)
+            const vcard = `BEGIN:VCARD
+VERSION:3.0
+N:${c.lastName};${c.firstName};;;
+FN:${c.firstName} ${c.lastName}
+ORG:${c.organization}
+TITLE:${c.jobTitle}
+TEL;TYPE=CELL:${c.phone}
+EMAIL:${c.email}
+END:VCARD`;
+
+            // Maak een download link
+            const blob = new Blob([vcard], { type: "text/vcard" });
+            const url = URL.createObjectURL(blob);
+            
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `${c.firstName}_${c.lastName}.vcf`;
+            document.body.appendChild(a);
+            a.click(); // Start download automatisch
+            
+            document.getElementById('status').innerText = "Klaar! Contact geopend.";
+        }
+    </script>
+</body>
+</html>
